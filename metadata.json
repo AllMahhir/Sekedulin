@@ -1,0 +1,8 @@
+{
+  "name": "Skedul.In",
+  "description": "Aplikasi web produktivitas harian bergaya editorial untuk mengatur jadwal pelajaran & kuliah tetap Senin–Ahad, catatan ringkas, serta pengingat tugas dengan dukungan PWA dan Push Notification latar belakang.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
