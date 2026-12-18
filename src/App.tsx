@@ -331,10 +331,34 @@ export default function App() {
     [todaySchedules, nowMins]
   );
 
-  const upcomingClass = useMemo(
-    () => todaySchedules.find((s) => toMinutes(s.start) > nowMins),
-    [todaySchedules, nowMins]
-  );
+  const nearestClass = useMemo(() => {
+    if (ongoingClass || data.schedules.length === 0) return null;
+    const todayIndex = DAYS.findIndex((d) => d.key === todayKey);
+    if (todayIndex === -1) return null;
+
+    for (let offsetDays = 0; offsetDays <= 7; offsetDays++) {
+      const dayObj = DAYS[(todayIndex + offsetDays) % DAYS.length];
+      const daySchedules = data.schedules
+        .filter((s) => s.day === dayObj.key)
+        .sort((a, b) => toMinutes(a.start) - toMinutes(b.start));
+
+      const match =
+        offsetDays === 0
+          ? daySchedules.find((s) => toMinutes(s.start) > nowMins)
+          : daySchedules[0];
+
+      if (match) {
+        const minutesUntil = offsetDays * 1440 + toMinutes(match.start) - nowMins;
+        return {
+          item: match,
+          offsetDays,
+          dayObj,
+          minutesUntil,
+        };
+      }
+    }
+    return null;
+  }, [data.schedules, nowMins, ongoingClass, todayKey]);
 
   const homeTasks = useMemo(
     () =>
@@ -906,26 +930,50 @@ export default function App() {
                     </div>
                   );
                 })()
-              ) : upcomingClass ? (
+              ) : nearestClass ? (
                 (() => {
-                  const meta = getMeta(SCHEDULE_TYPES, upcomingClass.category);
-                  const diff = toMinutes(upcomingClass.start) - nowMins;
-                  const waitText =
-                    diff >= 60
-                      ? `${Math.floor(diff / 60)} jam ${diff % 60 ? `${diff % 60} mnt` : ''}`
-                      : `${diff} menit`;
+                  const { item, offsetDays, dayObj, minutesUntil } = nearestClass;
+                  const meta = getMeta(SCHEDULE_TYPES, item.category);
+                  const extra = [item.room, item.instructor].filter(Boolean);
+                  const labelText =
+                    offsetDays === 0
+                      ? 'Jadwal Terdekat · Hari Ini'
+                      : offsetDays === 1
+                      ? 'Jadwal Terdekat · Besok'
+                      : offsetDays === 7
+                      ? `Jadwal Terdekat · ${dayObj.full} Depan`
+                      : `Jadwal Terdekat · ${dayObj.full}`;
+
+                  let waitText: string;
+                  if (minutesUntil < 60) {
+                    waitText = `Mulai dalam ${Math.max(1, minutesUntil)} menit`;
+                  } else if (minutesUntil < 24 * 60) {
+                    const h = Math.floor(minutesUntil / 60);
+                    const m = minutesUntil % 60;
+                    waitText = `Mulai dalam ${h} jam${m ? ` ${m} mnt` : ''}`;
+                  } else {
+                    const days = Math.floor(minutesUntil / (24 * 60));
+                    const remHours = Math.floor((minutesUntil % (24 * 60)) / 60);
+                    waitText =
+                      remHours > 0
+                        ? `Mulai dalam ${days} hari ${remHours} jam`
+                        : `Mulai dalam ${days} hari`;
+                  }
+
                   return (
                     <div className="live-card">
                       <div className="live-label">
-                        <span>Berikutnya Hari Ini</span>
+                        <span>{labelText}</span>
                       </div>
-                      <div className="live-title">{upcomingClass.title}</div>
+                      <div className="live-title">{item.title}</div>
                       <div className="live-meta">
                         <span className="time-pill">
-                          {upcomingClass.start} – {upcomingClass.end}
+                          {offsetDays > 0 ? `${dayObj.full} · ` : ''}
+                          {item.start} – {item.end}
                         </span>
                         <span className={`kind-badge ${meta.chip}`}>{meta.label}</span>
-                        <span>Mulai dalam {waitText}</span>
+                        <span>{waitText}</span>
+                        {extra.length > 0 && <span>· {extra.join(' · ')}</span>}
                       </div>
                     </div>
                   );
@@ -935,13 +983,9 @@ export default function App() {
                   <div className="live-label">
                     <span>Status Saat Ini</span>
                   </div>
-                  <div className="live-title">Tidak ada kelas yang sedang berlangsung</div>
+                  <div className="live-title">Belum ada jadwal tetap</div>
                   <div className="live-meta">
-                    <span>
-                      {todaySchedules.length
-                        ? 'Seluruh jadwal hari ini sudah selesai.'
-                        : 'Hari ini kosong dari jadwal tetap.'}
-                    </span>
+                    <span>Tambahkan mata pelajaran atau kuliah di halaman Jadwal.</span>
                   </div>
                 </div>
               )}
@@ -994,16 +1038,6 @@ export default function App() {
                               </span>
                               {sub.length > 0 && <span>{sub.join(' · ')}</span>}
                             </div>
-                          </div>
-                          <div className="ledger-actions">
-                            <button
-                              className="icon-btn btn-edit"
-                              type="button"
-                              aria-label="Edit jadwal"
-                              onClick={() => openScheduleModal(item)}
-                            >
-                              <EditIcon />
-                            </button>
                           </div>
                         </div>
                       );
