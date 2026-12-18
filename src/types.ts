@@ -15,7 +15,8 @@ export interface ScheduleItem {
   start: string;
   end: string;
   title: string;
-  category: ScheduleType;
+  category?: ScheduleType;
+  isBreak?: boolean;
   room?: string;
   instructor?: string;
 }
@@ -206,21 +207,39 @@ export function toMinutes(hhmm: string): number {
   return (parseInt(parts[0], 10) || 0) * 60 + (parseInt(parts[1], 10) || 0);
 }
 
+export function getScheduleDurationMinutes(start: string, end: string): number {
+  const diff = toMinutes(end) - toMinutes(start);
+  return diff > 0 ? diff : 0;
+}
+
+export function formatScheduleDuration(start: string, end: string): string {
+  const mins = getScheduleDurationMinutes(start, end);
+  return mins > 0 ? `${mins} menit` : '';
+}
+
+export function isBreakSchedule(item: Pick<ScheduleItem, 'isBreak' | 'title'>): boolean {
+  if (typeof item.isBreak === 'boolean') return item.isBreak;
+  return /\b(istirahat|ishoma|break)\b/i.test(item.title || '');
+}
+
 export function getDefaultData(): AppData {
   return {
     schedules: [
-      { id: uid(), day: 'senin', start: '07:30', end: '09:10', title: 'Matematika Diskrit', category: 'wajib', room: 'R. 204', instructor: 'Pak Hendra' },
-      { id: uid(), day: 'senin', start: '09:30', end: '11:10', title: 'Bahasa Indonesia', category: 'wajib', room: 'R. 102', instructor: 'Bu Lestari' },
-      { id: uid(), day: 'senin', start: '13:00', end: '14:40', title: 'Praktikum Algoritma', category: 'praktikum', room: 'Lab Komputer B', instructor: 'Pak Dimas' },
-      { id: uid(), day: 'selasa', start: '08:00', end: '09:40', title: 'Struktur Data', category: 'wajib', room: 'R. 301', instructor: 'Bu Rina' },
-      { id: uid(), day: 'selasa', start: '10:00', end: '11:40', title: 'Basis Data', category: 'wajib', room: 'R. 205', instructor: 'Pak Adi' },
-      { id: uid(), day: 'rabu', start: '07:30', end: '09:10', title: 'Bahasa Inggris Akademik', category: 'wajib', room: 'R. 104', instructor: 'Bu Maya' },
-      { id: uid(), day: 'rabu', start: '13:30', end: '15:10', title: 'Desain Antarmuka', category: 'pilihan', room: 'Studio Multimedia', instructor: 'Bu Sari' },
-      { id: uid(), day: 'kamis', start: '08:00', end: '09:40', title: 'Jaringan Komputer', category: 'wajib', room: 'R. 302', instructor: 'Pak Fajar' },
-      { id: uid(), day: 'kamis', start: '10:00', end: '11:40', title: 'Praktikum Basis Data', category: 'praktikum', room: 'Lab Sistem A', instructor: 'Pak Adi' },
-      { id: uid(), day: 'jumat', start: '07:30', end: '09:10', title: 'Pendidikan Agama & Etika', category: 'wajib', room: 'Auditorium Mini', instructor: 'Pak Yusuf' },
-      { id: uid(), day: 'jumat', start: '09:30', end: '11:00', title: 'Seminar & Diskusi Topik', category: 'seminar', room: 'R. Seminar 1', instructor: 'Tim Dosen' },
-      { id: uid(), day: 'sabtu', start: '08:00', end: '09:30', title: 'Olahraga / UKM Kampus', category: 'ekskul', room: 'Lapangan Utama', instructor: 'Pembina UKM' },
+      { id: uid(), day: 'senin', start: '07:30', end: '09:00', title: 'Matematika Diskrit', room: 'R. 204', instructor: 'Pak Hendra' },
+      { id: uid(), day: 'senin', start: '09:00', end: '09:30', title: 'Istirahat Pagi', isBreak: true },
+      { id: uid(), day: 'senin', start: '09:30', end: '11:00', title: 'Bahasa Indonesia', room: 'R. 102', instructor: 'Bu Lestari' },
+      { id: uid(), day: 'senin', start: '13:00', end: '14:30', title: 'Praktikum Algoritma', room: 'Lab Komputer B', instructor: 'Pak Dimas' },
+      { id: uid(), day: 'selasa', start: '08:00', end: '09:30', title: 'Struktur Data', room: 'R. 301', instructor: 'Bu Rina' },
+      { id: uid(), day: 'selasa', start: '09:30', end: '10:00', title: 'Istirahat', isBreak: true },
+      { id: uid(), day: 'selasa', start: '10:00', end: '11:30', title: 'Basis Data', room: 'R. 205', instructor: 'Pak Adi' },
+      { id: uid(), day: 'rabu', start: '07:30', end: '09:00', title: 'Bahasa Inggris Akademik', room: 'R. 104', instructor: 'Bu Maya' },
+      { id: uid(), day: 'rabu', start: '13:30', end: '15:00', title: 'Desain Antarmuka', room: 'Studio Multimedia', instructor: 'Bu Sari' },
+      { id: uid(), day: 'kamis', start: '08:00', end: '09:30', title: 'Jaringan Komputer', room: 'R. 302', instructor: 'Pak Fajar' },
+      { id: uid(), day: 'kamis', start: '10:00', end: '11:30', title: 'Praktikum Basis Data', room: 'Lab Sistem A', instructor: 'Pak Adi' },
+      { id: uid(), day: 'jumat', start: '07:30', end: '09:00', title: 'Pendidikan Agama & Etika', room: 'Auditorium Mini', instructor: 'Pak Yusuf' },
+      { id: uid(), day: 'jumat', start: '09:00', end: '09:30', title: 'Istirahat & Sholat', isBreak: true },
+      { id: uid(), day: 'jumat', start: '09:30', end: '11:00', title: 'Seminar & Diskusi Topik', room: 'R. Seminar 1', instructor: 'Tim Dosen' },
+      { id: uid(), day: 'sabtu', start: '08:00', end: '09:30', title: 'Olahraga / UKM Kampus', room: 'Lapangan Utama', instructor: 'Pembina UKM' },
     ],
     notes: [
       {

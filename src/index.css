@@ -39,6 +39,13 @@
   --shadow-nav: 0 10px 30px rgba(35, 31, 29, 0.14);
   --backdrop: rgba(35, 31, 29, 0.42);
   --ring: rgba(184, 74, 50, 0.22);
+  --break-accent: #0B8F78;
+  --break-bg: rgba(11, 143, 120, 0.14);
+  --break-bg-hover: rgba(11, 143, 120, 0.21);
+  --break-border: rgba(11, 143, 120, 0.45);
+  --break-title: #076152;
+  --break-badge-bg: #0B8F78;
+  --break-badge-text: #FAF7F1;
 }
 
 [data-theme="dark"] {
@@ -76,6 +83,13 @@
   --shadow-nav: 0 12px 32px rgba(10, 8, 7, 0.45);
   --backdrop: rgba(14, 12, 11, 0.64);
   --ring: rgba(220, 115, 90, 0.28);
+  --break-accent: #2EE6B8;
+  --break-bg: rgba(46, 230, 184, 0.15);
+  --break-bg-hover: rgba(46, 230, 184, 0.22);
+  --break-border: rgba(46, 230, 184, 0.48);
+  --break-title: #7EF5D6;
+  --break-badge-bg: #2EE6B8;
+  --break-badge-text: #0D2620;
 }
 
 /* ============================================================
@@ -1715,3 +1729,112 @@ svg {
   gap: 8px;
   line-height: 1.45;
 }
+
+/* ============================================================
+   DURATION PILL & STRIKING ISTIRAHAT HIGHLIGHT
+============================================================ */
+.duration-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 4px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.7rem;
+  font-weight: 600;
+  background: var(--bg-ink-bar);
+  color: var(--text-secondary);
+  border: 1px solid var(--border);
+  line-height: 1.2;
+}
+
+.ledger-row.is-break {
+  background: var(--break-bg);
+  box-shadow: inset 0 0 0 1px var(--break-border);
+}
+
+.ledger-row.is-break:hover {
+  background: var(--break-bg-hover);
+}
+
+.ledger-row.is-break .ledger-rail {
+  width: 6px;
+  background: var(--break-accent);
+}
+
+.ledger-row.is-break .ledger-time {
+  border-right-color: var(--break-border);
+}
+
+.ledger-row.is-break .t-start {
+  color: var(--break-title);
+}
+
+.ledger-row.is-break .ledger-title {
+  color: var(--break-title);
+}
+
+.ledger-row.is-break .duration-pill {
+  background: var(--break-bg-hover);
+  border-color: var(--break-border);
+  color: var(--break-title);
+}
+
+.break-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  background: var(--break-badge-bg);
+  color: var(--break-badge-text);
+}
+
+.live-card.is-break {
+  background: var(--break-bg);
+  border-color: var(--break-border);
+  border-left: 5px solid var(--break-accent);
+}
+
+.live-card.is-break .live-label {
+  color: var(--break-title);
+}
+
+.live-card.is-break .live-dot {
+  background: var(--break-accent);
+}
+
+.live-card.is-break .live-title {
+  color: var(--break-title);
+}
+
+.duration-preview {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+
+.duration-preview strong {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.82rem;
+  color: var(--accent);
+}
+
+.duration-preview.is-invalid strong {
+  color: var(--danger);
+}
+
+.mode-opt.break-opt.active {
+  background: var(--break-badge-bg);
+  color: var(--break-badge-text);
+}
+

@@ -16,11 +16,14 @@ import {
   ACCENT_OPTIONS,
   addDaysISO,
   DAYS,
+  formatScheduleDuration,
   formatTodayLabel,
   getDefaultData,
   getMeta,
+  getScheduleDurationMinutes,
   getTodayDayKey,
   HOME_TASK_OPTIONS,
+  isBreakSchedule,
   loadData,
   loadSettings,
   mapNoteColor,
@@ -31,7 +34,6 @@ import {
   REPEATS,
   saveData,
   saveSettings,
-  SCHEDULE_TYPES,
   toISO,
   toMinutes,
   uid,
@@ -47,7 +49,6 @@ import {
   type ReminderItem,
   type RepeatMode,
   type ScheduleItem,
-  type ScheduleType,
   type TabKey,
 } from './types';
 
@@ -85,7 +86,6 @@ export default function App() {
   const [nowTick, setNowTick] = useState<number>(() => Date.now());
 
   // Filters & search
-  const [scheduleTypeFilter, setScheduleTypeFilter] = useState<string>('semua');
   const [noteSearch, setNoteSearch] = useState<string>('');
   const [noteCategoryFilter, setNoteCategoryFilter] = useState<string>('semua');
   const [reminderStatusFilter, setReminderStatusFilter] = useState<string>('semua');
@@ -108,9 +108,9 @@ export default function App() {
   const [schedId, setSchedId] = useState('');
   const [schedTitle, setSchedTitle] = useState('');
   const [schedDay, setSchedDay] = useState<DayKey>(() => getTodayDayKey());
-  const [schedCategory, setSchedCategory] = useState<ScheduleType>('wajib');
+  const [schedIsBreak, setSchedIsBreak] = useState<boolean>(false);
   const [schedStart, setSchedStart] = useState('08:00');
-  const [schedEnd, setSchedEnd] = useState('09:40');
+  const [schedEnd, setSchedEnd] = useState('09:30');
   const [schedRoom, setSchedRoom] = useState('');
   const [schedInstructor, setSchedInstructor] = useState('');
 
@@ -390,14 +390,6 @@ export default function App() {
     [data.schedules, selectedDay]
   );
 
-  const filteredDaySchedules = useMemo(
-    () =>
-      scheduleTypeFilter === 'semua'
-        ? selectedDaySchedules
-        : selectedDaySchedules.filter((s) => s.category === scheduleTypeFilter),
-    [selectedDaySchedules, scheduleTypeFilter]
-  );
-
   const filteredNotes = useMemo(() => {
     const q = noteSearch.trim().toLowerCase();
     return data.notes
@@ -445,9 +437,9 @@ export default function App() {
     setSchedId(edit && item ? item.id : '');
     setSchedTitle(edit && item ? item.title : '');
     setSchedDay(edit && item ? item.day : selectedDay);
-    setSchedCategory(edit && item ? item.category : 'wajib');
+    setSchedIsBreak(edit && item ? isBreakSchedule(item) : false);
     setSchedStart(edit && item ? item.start : '08:00');
-    setSchedEnd(edit && item ? item.end : '09:40');
+    setSchedEnd(edit && item ? item.end : '09:30');
     setSchedRoom(edit && item ? item.room || '' : '');
     setSchedInstructor(edit && item ? item.instructor || '' : '');
     setScheduleModalOpen(true);
@@ -459,12 +451,19 @@ export default function App() {
     const title = schedTitle.trim();
     if (!title) return;
 
+    const start = schedStart || '08:00';
+    const end = schedEnd || '09:30';
+    if (getScheduleDurationMinutes(start, end) <= 0) {
+      showToast('Jam selesai harus lebih besar dari jam mulai.');
+      return;
+    }
+
     const payload: ScheduleItem = {
       id: schedId || uid(),
       day: schedDay,
-      category: schedCategory,
-      start: schedStart || '08:00',
-      end: schedEnd || '09:40',
+      isBreak: schedIsBreak,
+      start,
+      end,
       title,
       room: schedRoom.trim(),
       instructor: schedInstructor.trim(),
@@ -909,21 +908,23 @@ export default function App() {
             <div id="homeLiveCard">
               {ongoingClass ? (
                 (() => {
-                  const meta = getMeta(SCHEDULE_TYPES, ongoingClass.category);
+                  const isBreak = isBreakSchedule(ongoingClass);
+                  const durationText = formatScheduleDuration(ongoingClass.start, ongoingClass.end);
                   const rem = Math.max(1, toMinutes(ongoingClass.end) - nowMins);
                   const extra = [ongoingClass.room, ongoingClass.instructor].filter(Boolean);
                   return (
-                    <div className="live-card">
+                    <div className={`live-card${isBreak ? ' is-break' : ''}`}>
                       <div className="live-label">
                         <span className="live-dot" />
-                        <span>Sedang Berlangsung</span>
+                        <span>{isBreak ? 'Sedang Istirahat' : 'Sedang Berlangsung'}</span>
                       </div>
                       <div className="live-title">{ongoingClass.title}</div>
                       <div className="live-meta">
                         <span className="time-pill">
                           {ongoingClass.start} – {ongoingClass.end}
                         </span>
-                        <span className={`kind-badge ${meta.chip}`}>{meta.label}</span>
+                        {isBreak && <span className="break-badge">Istirahat</span>}
+                        {durationText && <span className="duration-pill">{durationText}</span>}
                         <span>Sisa {rem} menit</span>
                         {extra.length > 0 && <span>· {extra.join(' · ')}</span>}
                       </div>
@@ -933,7 +934,8 @@ export default function App() {
               ) : nearestClass ? (
                 (() => {
                   const { item, offsetDays, dayObj, minutesUntil } = nearestClass;
-                  const meta = getMeta(SCHEDULE_TYPES, item.category);
+                  const isBreak = isBreakSchedule(item);
+                  const durationText = formatScheduleDuration(item.start, item.end);
                   const extra = [item.room, item.instructor].filter(Boolean);
                   const labelText =
                     offsetDays === 0
@@ -961,7 +963,7 @@ export default function App() {
                   }
 
                   return (
-                    <div className="live-card">
+                    <div className={`live-card${isBreak ? ' is-break' : ''}`}>
                       <div className="live-label">
                         <span>{labelText}</span>
                       </div>
@@ -971,7 +973,8 @@ export default function App() {
                           {offsetDays > 0 ? `${dayObj.full} · ` : ''}
                           {item.start} – {item.end}
                         </span>
-                        <span className={`kind-badge ${meta.chip}`}>{meta.label}</span>
+                        {isBreak && <span className="break-badge">Istirahat</span>}
+                        {durationText && <span className="duration-pill">{durationText}</span>}
                         <span>{waitText}</span>
                         {extra.length > 0 && <span>· {extra.join(' · ')}</span>}
                       </div>
@@ -1016,26 +1019,27 @@ export default function App() {
                 ) : (
                   <div className="ledger">
                     {todaySchedules.map((item) => {
-                      const meta = getMeta(SCHEDULE_TYPES, item.category);
+                      const isBreak = isBreakSchedule(item);
+                      const durationText = formatScheduleDuration(item.start, item.end);
                       const isNow = Boolean(ongoingClass && ongoingClass.id === item.id);
                       const sub = [item.room, item.instructor].filter(Boolean);
                       return (
                         <div
                           key={item.id}
-                          className="ledger-row"
-                          style={isNow ? { background: 'var(--accent-soft)' } : undefined}
+                          className={`ledger-row${isBreak ? ' is-break' : ''}`}
+                          style={!isBreak && isNow ? { background: 'var(--accent-soft)' } : undefined}
                         >
                           <div className="ledger-time">
-                            <span className={`ledger-rail ${meta.dot || ''}`} />
+                            <span className={`ledger-rail${isBreak ? '' : ' d-accent'}`} />
                             <span className="t-start">{item.start}</span>
                             <span className="t-end">{item.end}</span>
                           </div>
                           <div className="ledger-main">
                             <div className="ledger-title">{item.title}</div>
                             <div className="ledger-meta">
-                              <span className={`kind-badge ${meta.chip}`}>
-                                {isNow ? 'Berlangsung' : meta.label}
-                              </span>
+                              {isBreak && <span className="break-badge">Istirahat</span>}
+                              {!isBreak && isNow && <span className="kind-badge c-wajib">Berlangsung</span>}
+                              {durationText && <span className="duration-pill">{durationText}</span>}
                               {sub.length > 0 && <span>{sub.join(' · ')}</span>}
                             </div>
                           </div>
@@ -1160,23 +1164,12 @@ export default function App() {
               </button>
             </div>
 
-            <div className="filter-bar single">
-              <FloatingDropdown
-                id="scheduleCategoryFilter"
-                options={[{ value: 'semua', label: 'Semua Jenis', dot: 'd-muted' }, ...SCHEDULE_TYPES]}
-                value={scheduleTypeFilter}
-                onChange={setScheduleTypeFilter}
-              />
-            </div>
-
             <div id="scheduleContainer">
-              {filteredDaySchedules.length === 0 ? (
+              {selectedDaySchedules.length === 0 ? (
                 <div className="empty-box">
                   <div className="empty-title">Kosong untuk {selectedDayObj.full}</div>
                   <div className="empty-desc">
-                    {scheduleTypeFilter !== 'semua'
-                      ? 'Tidak ada jadwal pada jenis ini.'
-                      : 'Tambahkan mata pelajaran atau kuliah untuk hari ini.'}
+                    Tambahkan mata pelajaran, kuliah, atau waktu istirahat untuk hari ini.
                   </div>
                   <button
                     className="btn-primary"
@@ -1188,24 +1181,26 @@ export default function App() {
                 </div>
               ) : (
                 <div className="ledger">
-                  {filteredDaySchedules.map((item, idx) => {
-                    const meta = getMeta(SCHEDULE_TYPES, item.category);
+                  {selectedDaySchedules.map((item, idx) => {
+                    const isBreak = isBreakSchedule(item);
+                    const durationText = formatScheduleDuration(item.start, item.end);
                     const sub = [item.room, item.instructor].filter(Boolean);
                     return (
                       <div
                         key={item.id}
-                        className="ledger-row"
+                        className={`ledger-row${isBreak ? ' is-break' : ''}`}
                         style={{ animationDelay: `${idx * 30}ms` }}
                       >
                         <div className="ledger-time">
-                          <span className={`ledger-rail ${meta.dot || ''}`} />
+                          <span className={`ledger-rail${isBreak ? '' : ' d-accent'}`} />
                           <span className="t-start">{item.start}</span>
                           <span className="t-end">{item.end}</span>
                         </div>
                         <div className="ledger-main">
                           <div className="ledger-title">{item.title}</div>
                           <div className="ledger-meta">
-                            <span className={`kind-badge ${meta.chip}`}>{meta.label}</span>
+                            {isBreak && <span className="break-badge">Istirahat</span>}
+                            {durationText && <span className="duration-pill">{durationText}</span>}
                             {sub.length > 0 && <span>{sub.join(' · ')}</span>}
                           </div>
                         </div>
@@ -1659,14 +1654,18 @@ export default function App() {
           <form id="formSchedule" className="form-stack" onSubmit={handleScheduleSubmit}>
             <div>
               <label className="field-lbl" htmlFor="schedTitle">
-                Mata Pelajaran / Kuliah
+                {schedIsBreak ? 'Nama Waktu Istirahat' : 'Mata Pelajaran / Kuliah'}
               </label>
               <input
                 ref={schedTitleRef}
                 className="field-input"
                 id="schedTitle"
                 type="text"
-                placeholder="Contoh: Algoritma & Pemrograman"
+                placeholder={
+                  schedIsBreak
+                    ? 'Contoh: Istirahat & Sholat Dzuhur'
+                    : 'Contoh: Algoritma & Pemrograman'
+                }
                 value={schedTitle}
                 onChange={(e) => setSchedTitle(e.target.value)}
                 required
@@ -1683,13 +1682,23 @@ export default function App() {
                 />
               </div>
               <div>
-                <label className="field-lbl">Jenis</label>
-                <FloatingDropdown
-                  id="schedCategoryDropdown"
-                  options={SCHEDULE_TYPES}
-                  value={schedCategory}
-                  onChange={(v) => setSchedCategory(v as ScheduleType)}
-                />
+                <label className="field-lbl">Kategori Slot</label>
+                <div className="mode-switch">
+                  <button
+                    type="button"
+                    className={`mode-opt${!schedIsBreak ? ' active' : ''}`}
+                    onClick={() => setSchedIsBreak(false)}
+                  >
+                    Pelajaran
+                  </button>
+                  <button
+                    type="button"
+                    className={`mode-opt break-opt${schedIsBreak ? ' active' : ''}`}
+                    onClick={() => setSchedIsBreak(true)}
+                  >
+                    Istirahat
+                  </button>
+                </div>
               </div>
             </div>
             <div className="form-2">
@@ -1720,29 +1729,40 @@ export default function App() {
                 />
               </div>
             </div>
+            {(() => {
+              const mins = getScheduleDurationMinutes(schedStart, schedEnd);
+              return (
+                <div className={`duration-preview${mins <= 0 ? ' is-invalid' : ''}`}>
+                  <span>Durasi Waktu</span>
+                  <strong>
+                    {mins > 0 ? `${mins} menit` : 'Jam selesai harus setelah jam mulai'}
+                  </strong>
+                </div>
+              );
+            })()}
             <div className="form-2">
               <div>
                 <label className="field-lbl" htmlFor="schedRoom">
-                  Ruang / Kelas
+                  {schedIsBreak ? 'Lokasi (opsional)' : 'Ruang / Kelas'}
                 </label>
                 <input
                   className="field-input"
                   id="schedRoom"
                   type="text"
-                  placeholder="Contoh: R. 204"
+                  placeholder={schedIsBreak ? 'Contoh: Kantin / Musholla' : 'Contoh: R. 204'}
                   value={schedRoom}
                   onChange={(e) => setSchedRoom(e.target.value)}
                 />
               </div>
               <div>
                 <label className="field-lbl" htmlFor="schedInstructor">
-                  Dosen / Guru
+                  {schedIsBreak ? 'Keterangan (opsional)' : 'Dosen / Guru'}
                 </label>
                 <input
                   className="field-input"
                   id="schedInstructor"
                   type="text"
-                  placeholder="Contoh: Bu Rina"
+                  placeholder={schedIsBreak ? 'Contoh: Sholat berjamaah' : 'Contoh: Bu Rina'}
                   value={schedInstructor}
                   onChange={(e) => setSchedInstructor(e.target.value)}
                 />
