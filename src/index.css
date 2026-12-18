@@ -766,11 +766,15 @@ svg {
 
 .ledger-row {
   display: grid;
-  grid-template-columns: 76px minmax(0, 1fr) auto;
+  grid-template-columns: 74px minmax(0, 1fr) auto;
   align-items: stretch;
   border-bottom: 1px solid var(--border);
   transition: background-color 0.18s ease;
   animation: rowReveal 0.25s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.ledger-row.is-clickable {
+  cursor: pointer;
 }
 
 .ledger-row:last-child {
@@ -787,12 +791,12 @@ svg {
 }
 
 .ledger-time {
-  padding: 13px 10px 13px 12px;
+  padding: 7px 8px 7px 11px;
   border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 2px;
+  gap: 1px;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   position: relative;
 }
@@ -806,32 +810,41 @@ svg {
 }
 
 .t-start {
-  font-size: 0.82rem;
+  font-size: 0.78rem;
   font-weight: 600;
   color: var(--text);
-  line-height: 1.1;
+  line-height: 1.08;
 }
 
 .t-end {
-  font-size: 0.7rem;
+  font-size: 0.67rem;
   color: var(--text-muted);
-  line-height: 1.1;
+  line-height: 1.08;
+}
+
+.t-dur {
+  margin-top: 2px;
+  font-size: 0.62rem;
+  font-weight: 600;
+  color: var(--accent);
+  line-height: 1.05;
+  white-space: nowrap;
 }
 
 .ledger-main {
-  padding: 12px 10px 12px 13px;
+  padding: 7px 8px 7px 11px;
   min-width: 0;
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 3px;
+  gap: 2px;
 }
 
 .ledger-title {
-  font-size: 0.94rem;
+  font-size: 0.89rem;
   font-weight: 700;
   color: var(--text);
-  line-height: 1.25;
+  line-height: 1.2;
   word-break: break-word;
 }
 
@@ -839,24 +852,25 @@ svg {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
-  font-size: 0.76rem;
+  gap: 5px;
+  font-size: 0.73rem;
   color: var(--text-secondary);
+  line-height: 1.22;
 }
 
 .kind-badge {
   display: inline-flex;
   align-items: center;
-  padding: 1px 7px;
+  padding: 1px 6px;
   border-radius: 4px;
-  font-size: 0.68rem;
+  font-size: 0.66rem;
   font-weight: 700;
   letter-spacing: 0.02em;
   text-transform: uppercase;
 }
 
 .ledger-actions {
-  padding: 8px 8px 8px 2px;
+  padding: 4px 6px 4px 0;
   display: flex;
   align-items: center;
   gap: 2px;
@@ -1762,6 +1776,7 @@ svg {
 }
 
 .ledger-row.is-break .ledger-time {
+  padding: 5px 8px 5px 11px;
   border-right-color: var(--break-border);
 }
 
@@ -1769,8 +1784,39 @@ svg {
   color: var(--break-title);
 }
 
-.ledger-row.is-break .ledger-title {
+.ledger-row.is-break .t-dur {
   color: var(--break-title);
+}
+
+.ledger-row.is-break .ledger-main {
+  padding: 5px 6px 5px 11px;
+}
+
+.ledger-main.break-inline {
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ledger-row.is-break .ledger-title {
+  font-size: 0.84rem;
+  color: var(--break-title);
+}
+
+.break-dur {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: var(--break-title);
+  opacity: 0.9;
+  white-space: nowrap;
+}
+
+.break-sub {
+  font-size: 0.71rem;
+  color: var(--text-secondary);
 }
 
 .ledger-row.is-break .duration-pill {
@@ -1782,14 +1828,15 @@ svg {
 .break-badge {
   display: inline-flex;
   align-items: center;
-  padding: 2px 8px;
+  padding: 1px 7px;
   border-radius: 4px;
-  font-size: 0.68rem;
+  font-size: 0.64rem;
   font-weight: 800;
   letter-spacing: 0.04em;
   text-transform: uppercase;
   background: var(--break-badge-bg);
   color: var(--break-badge-text);
+  flex-shrink: 0;
 }
 
 .live-card.is-break {

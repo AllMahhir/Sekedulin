@@ -1023,6 +1023,11 @@ export default function App() {
                       const durationText = formatScheduleDuration(item.start, item.end);
                       const isNow = Boolean(ongoingClass && ongoingClass.id === item.id);
                       const sub = [item.room, item.instructor].filter(Boolean);
+                      const isGenericBreak = item.title.trim().toLowerCase() === 'istirahat';
+                      const breakLabel = isGenericBreak
+                        ? sub.join(' · ') || 'Waktu Istirahat'
+                        : item.title;
+                      const breakExtra = isGenericBreak ? '' : sub.join(' · ');
                       return (
                         <div
                           key={item.id}
@@ -1033,16 +1038,27 @@ export default function App() {
                             <span className={`ledger-rail${isBreak ? '' : ' d-accent'}`} />
                             <span className="t-start">{item.start}</span>
                             <span className="t-end">{item.end}</span>
+                            {!isBreak && durationText && <span className="t-dur">{durationText}</span>}
                           </div>
-                          <div className="ledger-main">
-                            <div className="ledger-title">{item.title}</div>
-                            <div className="ledger-meta">
-                              {isBreak && <span className="break-badge">Istirahat</span>}
-                              {!isBreak && isNow && <span className="kind-badge c-wajib">Berlangsung</span>}
-                              {durationText && <span className="duration-pill">{durationText}</span>}
-                              {sub.length > 0 && <span>{sub.join(' · ')}</span>}
+                          {isBreak ? (
+                            <div className="ledger-main break-inline">
+                              <span className="break-badge">Istirahat</span>
+                              {isNow && <span className="kind-badge c-wajib">Berlangsung</span>}
+                              <span className="ledger-title">{breakLabel}</span>
+                              {durationText && <span className="break-dur">· {durationText}</span>}
+                              {breakExtra && <span className="break-sub">· {breakExtra}</span>}
                             </div>
-                          </div>
+                          ) : (
+                            <div className="ledger-main">
+                              <div className="ledger-title">{item.title}</div>
+                              {(isNow || sub.length > 0) && (
+                                <div className="ledger-meta">
+                                  {isNow && <span className="kind-badge c-wajib">Berlangsung</span>}
+                                  {sub.length > 0 && <span>{sub.join(' · ')}</span>}
+                                </div>
+                              )}
+                            </div>
+                          )}
                         </div>
                       );
                     })}
@@ -1150,7 +1166,7 @@ export default function App() {
                 <div className="section-sub" id="selectedDayMeta">
                   {selectedDaySchedules.length === 0
                     ? 'Tidak ada jadwal tetap'
-                    : `${selectedDaySchedules.length} mata pelajaran / kuliah · Jadwal tetap mingguan`}
+                    : `${selectedDaySchedules.length} jadwal · Ketuk baris untuk edit`}
                 </div>
               </div>
               <button
@@ -1185,39 +1201,57 @@ export default function App() {
                     const isBreak = isBreakSchedule(item);
                     const durationText = formatScheduleDuration(item.start, item.end);
                     const sub = [item.room, item.instructor].filter(Boolean);
+                    const isGenericBreak = item.title.trim().toLowerCase() === 'istirahat';
+                    const breakLabel = isGenericBreak
+                      ? sub.join(' · ') || 'Waktu Istirahat'
+                      : item.title;
+                    const breakExtra = isGenericBreak ? '' : sub.join(' · ');
                     return (
                       <div
                         key={item.id}
-                        className={`ledger-row${isBreak ? ' is-break' : ''}`}
-                        style={{ animationDelay: `${idx * 30}ms` }}
+                        className={`ledger-row is-clickable${isBreak ? ' is-break' : ''}`}
+                        style={{ animationDelay: `${idx * 24}ms` }}
+                        role="button"
+                        tabIndex={0}
+                        aria-label={`Edit ${item.title}`}
+                        onClick={() => openScheduleModal(item)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            openScheduleModal(item);
+                          }
+                        }}
                       >
                         <div className="ledger-time">
                           <span className={`ledger-rail${isBreak ? '' : ' d-accent'}`} />
                           <span className="t-start">{item.start}</span>
                           <span className="t-end">{item.end}</span>
+                          {!isBreak && durationText && <span className="t-dur">{durationText}</span>}
                         </div>
-                        <div className="ledger-main">
-                          <div className="ledger-title">{item.title}</div>
-                          <div className="ledger-meta">
-                            {isBreak && <span className="break-badge">Istirahat</span>}
-                            {durationText && <span className="duration-pill">{durationText}</span>}
-                            {sub.length > 0 && <span>{sub.join(' · ')}</span>}
+                        {isBreak ? (
+                          <div className="ledger-main break-inline">
+                            <span className="break-badge">Istirahat</span>
+                            <span className="ledger-title">{breakLabel}</span>
+                            {durationText && <span className="break-dur">· {durationText}</span>}
+                            {breakExtra && <span className="break-sub">· {breakExtra}</span>}
                           </div>
-                        </div>
+                        ) : (
+                          <div className="ledger-main">
+                            <div className="ledger-title">{item.title}</div>
+                            {sub.length > 0 && (
+                              <div className="ledger-meta">
+                                <span>{sub.join(' · ')}</span>
+                              </div>
+                            )}
+                          </div>
+                        )}
                         <div className="ledger-actions">
-                          <button
-                            className="icon-btn btn-edit"
-                            type="button"
-                            aria-label="Edit jadwal"
-                            onClick={() => openScheduleModal(item)}
-                          >
-                            <EditIcon />
-                          </button>
                           <button
                             className="icon-btn danger btn-del"
                             type="button"
                             aria-label="Hapus jadwal"
-                            onClick={() =>
+                            onClick={(e) => {
+                              e.stopPropagation();
                               askDelete(
                                 'Hapus Jadwal?',
                                 `Hapus "${item.title}" dari jadwal tetap hari ${selectedDayObj.full}?`,
@@ -1228,8 +1262,8 @@ export default function App() {
                                   }));
                                   showToast('Jadwal berhasil dihapus.');
                                 }
-                              )
-                            }
+                              );
+                            }}
                           >
                             <TrashIcon />
                           </button>
