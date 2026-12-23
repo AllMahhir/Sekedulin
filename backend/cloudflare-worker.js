@@ -3,13 +3,14 @@
  *
  * Endpoints:
  *   GET    /health                    -> Cek status worker
- *   POST   /api/push/sync-reminders   -> Simpan / perbarui token FCM + daftar pengingat aktif
- *   POST   /api/push/subscribe        -> Alias untuk sinkronisasi token & pengingat
+ *   POST   /api/push/sync-reminders   -> Simpan / perbarui token FCM + daftar pengingat & jadwal aktif
+ *   POST   /api/push/subscribe        -> Alias untuk sinkronisasi token, pengingat & jadwal
  *   DELETE /api/push/unsubscribe      -> Hapus token FCM dari penyimpanan
  *
  * Cron Trigger (* * * * *):
- *   Berjalan setiap 1 menit, memeriksa pengingat yang tanggal & jam lokalnya cocok,
- *   lalu mengirim Web Push melalui FCM HTTP v1 API (tetap tampil saat browser ditutup / layar terkunci).
+ *   Berjalan setiap 1 menit, memeriksa pengingat tugas & jadwal (pelajaran/istirahat) yang
+ *   tanggal/hari & jam lokalnya cocok, lalu mengirim Web Push melalui FCM HTTP v1 API
+ *   (tetap tampil saat browser ditutup / layar terkunci).
  *
  * Environment Variables / Secrets yang dibutuhkan di Cloudflare Workers:
  *   - SKEDULIN_KV          (Workers KV Namespace binding)
@@ -130,12 +131,26 @@ async function getGoogleAccessToken(env) {
   return tokenJson.access_token;
 }
 
+const DAY_MAP = {
+  Mon: 'senin',
+  Tue: 'selasa',
+  Wed: 'rabu',
+  Thu: 'kamis',
+  Fri: 'jumat',
+  Sat: 'sabtu',
+  Sun: 'ahad',
+};
+
+const VALID_DAYS = new Set(Object.values(DAY_MAP));
+
 /**
- * Mengambil tanggal (YYYY-MM-DD) & jam (HH:mm) saat ini sesuai timezone pengguna
+ * Mengambil tanggal (YYYY-MM-DD), jam (HH:mm), & kunci hari Indonesia (senin..ahad) saat ini
+ * sesuai timezone pengguna.
  */
 function getZonedDateTime(dateObj, timeZone) {
   let tz = timeZone || 'Asia/Jakarta';
   let parts;
+  let weekdayShort;
   try {
     parts = new Intl.DateTimeFormat('en-CA', {
       timeZone: tz,
@@ -146,6 +161,10 @@ function getZonedDateTime(dateObj, timeZone) {
       minute: '2-digit',
       hour12: false,
     }).formatToParts(dateObj);
+    weekdayShort = new Intl.DateTimeFormat('en-US', {
+      timeZone: tz,
+      weekday: 'short',
+    }).format(dateObj);
   } catch {
     tz = 'Asia/Jakarta';
     parts = new Intl.DateTimeFormat('en-CA', {
@@ -157,6 +176,10 @@ function getZonedDateTime(dateObj, timeZone) {
       minute: '2-digit',
       hour12: false,
     }).formatToParts(dateObj);
+    weekdayShort = new Intl.DateTimeFormat('en-US', {
+      timeZone: tz,
+      weekday: 'short',
+    }).format(dateObj);
   }
 
   const map = {};
@@ -167,6 +190,7 @@ function getZonedDateTime(dateObj, timeZone) {
   return {
     localDate: `${map.year}-${map.month}-${map.day}`,
     localTime: `${hour}:${map.minute}`,
+    localDayKey: DAY_MAP[weekdayShort] || 'senin',
   };
 }
 
@@ -179,20 +203,13 @@ function addDaysToIsoDate(isoDate, days) {
   return `${yy}-${mm}-${dd}`;
 }
 
-async function sendFcmNotification(env, accessToken, token, reminder) {
+async function sendFcmPayload(
+  env,
+  accessToken,
+  token,
+  { title, body, tag, url, tab, reminderId = '', scheduleId = '', priority = 'sedang' }
+) {
   const endpoint = `https://fcm.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/messages:send`;
-  const priorityLabel =
-    reminder.priority === 'tinggi'
-      ? 'Prioritas Tinggi'
-      : reminder.priority === 'rendah'
-      ? 'Prioritas Rendah'
-      : 'Prioritas Sedang';
-
-  const title = `Pengingat Tugas: ${reminder.title}`;
-  const body = reminder.note
-    ? `${reminder.time} · ${reminder.note} (${priorityLabel})`
-    : `Jadwal pukul ${reminder.time} · ${priorityLabel}`;
-  const targetUrl = `/?tab=pengingat&reminder=${encodeURIComponent(reminder.id)}`;
 
   const payload = {
     message: {
@@ -204,9 +221,11 @@ async function sendFcmNotification(env, accessToken, token, reminder) {
       data: {
         title,
         body,
-        reminderId: String(reminder.id),
-        priority: String(reminder.priority || 'sedang'),
-        url: targetUrl,
+        tab: String(tab || 'beranda'),
+        reminderId: String(reminderId || ''),
+        scheduleId: String(scheduleId || ''),
+        priority: String(priority || 'sedang'),
+        url: String(url || '/'),
       },
       webpush: {
         headers: {
@@ -218,12 +237,12 @@ async function sendFcmNotification(env, accessToken, token, reminder) {
           body,
           icon: '/pwa-192x192.png',
           badge: '/pwa-192x192.png',
-          tag: `skedulin-rem-${reminder.id}`,
+          tag: String(tag || 'skedulin-notif'),
           renotify: true,
           requireInteraction: true,
         },
         fcm_options: {
-          link: targetUrl,
+          link: String(url || '/'),
         },
       },
     },
@@ -248,6 +267,53 @@ async function sendFcmNotification(env, accessToken, token, reminder) {
     errBody.includes('UNREGISTERED') ||
     errBody.includes('INVALID_ARGUMENT');
   return { ok: false, unregistered, detail: errBody };
+}
+
+async function sendFcmReminderNotification(env, accessToken, token, reminder) {
+  const priorityLabel =
+    reminder.priority === 'tinggi'
+      ? 'Prioritas Tinggi'
+      : reminder.priority === 'rendah'
+      ? 'Prioritas Rendah'
+      : 'Prioritas Sedang';
+
+  const title = `Pengingat Tugas: ${reminder.title}`;
+  const body = reminder.note
+    ? `${reminder.time} · ${reminder.note} (${priorityLabel})`
+    : `Jadwal pukul ${reminder.time} · ${priorityLabel}`;
+  const url = `/?tab=pengingat&reminder=${encodeURIComponent(reminder.id)}`;
+
+  return sendFcmPayload(env, accessToken, token, {
+    title,
+    body,
+    tag: `skedulin-rem-${reminder.id}`,
+    url,
+    tab: 'pengingat',
+    reminderId: reminder.id,
+    priority: reminder.priority || 'sedang',
+  });
+}
+
+async function sendFcmScheduleNotification(env, accessToken, token, sched) {
+  const isBreak = Boolean(sched.isBreak);
+  const title = isBreak
+    ? `Waktu Istirahat: ${sched.title}`
+    : `Jadwal Berlangsung: ${sched.title}`;
+  const meta = [sched.room, sched.instructor].filter(Boolean).join(' · ');
+  const body = meta
+    ? `${sched.start}–${sched.end} · ${meta}`
+    : `${sched.start}–${sched.end}${isBreak ? ' · Waktunya istirahat sejenak.' : ''}`;
+  const url = `/?tab=beranda&schedule=${encodeURIComponent(sched.id)}`;
+
+  return sendFcmPayload(env, accessToken, token, {
+    title,
+    body,
+    tag: `skedulin-sched-${sched.id}-${sched.start}`,
+    url,
+    tab: 'beranda',
+    scheduleId: sched.id,
+    priority: isBreak ? 'rendah' : 'tinggi',
+  });
 }
 
 async function listAllSubscriptionKeys(kv) {
@@ -296,16 +362,18 @@ export default {
           ? body.timeZone.trim()
           : 'Asia/Jakarta';
       const incoming = Array.isArray(body?.reminders) ? body.reminders : [];
+      const incomingSchedules = Array.isArray(body?.schedules) ? body.schedules : [];
 
       const key = `${KV_PREFIX}${await sha256Hex(token)}`;
       const existingRaw = await env.SKEDULIN_KV.get(key);
       const existing = existingRaw ? JSON.parse(existingRaw) : null;
       const prevMap = new Map((existing?.reminders || []).map((r) => [r.id, r]));
+      const prevSchedMap = new Map((existing?.schedules || []).map((s) => [s.id, s]));
 
       const normalizedReminders = incoming
         .filter((r) => r && r.id && r.title && r.date && r.time && !r.done)
         .map((r) => {
-          const prev = prevMap.get(r.id);
+          const prev = prevMap.get(String(r.id));
           return {
             id: String(r.id),
             title: String(r.title).slice(0, 160),
@@ -320,16 +388,39 @@ export default {
           };
         });
 
+      const normalizedSchedules = incomingSchedules
+        .filter((s) => s && s.id && s.title && VALID_DAYS.has(s.day) && s.start && s.end)
+        .map((s) => {
+          const prev = prevSchedMap.get(String(s.id));
+          return {
+            id: String(s.id),
+            day: String(s.day),
+            start: String(s.start),
+            end: String(s.end),
+            title: String(s.title).slice(0, 160),
+            isBreak: Boolean(s.isBreak),
+            room: typeof s.room === 'string' ? s.room.slice(0, 120) : '',
+            instructor: typeof s.instructor === 'string' ? s.instructor.slice(0, 120) : '',
+            lastSentKey: prev?.lastSentKey || null,
+          };
+        });
+
       const record = {
         token,
         timeZone,
         reminders: normalizedReminders,
+        schedules: normalizedSchedules,
         updatedAt: new Date().toISOString(),
       };
 
       await env.SKEDULIN_KV.put(key, JSON.stringify(record));
       return jsonResponse(
-        { ok: true, count: normalizedReminders.length, timeZone },
+        {
+          ok: true,
+          count: normalizedReminders.length,
+          scheduleCount: normalizedSchedules.length,
+          timeZone,
+        },
         200,
         env,
         request
@@ -379,16 +470,18 @@ export default {
             continue;
           }
 
-          if (!sub?.token || !Array.isArray(sub.reminders) || sub.reminders.length === 0) {
+          const reminders = Array.isArray(sub?.reminders) ? sub.reminders : [];
+          const schedules = Array.isArray(sub?.schedules) ? sub.schedules : [];
+          if (!sub?.token || (reminders.length === 0 && schedules.length === 0)) {
             continue;
           }
 
-          const { localDate, localTime } = getZonedDateTime(now, sub.timeZone);
+          const { localDate, localTime, localDayKey } = getZonedDateTime(now, sub.timeZone);
           const currentKey = `${localDate}T${localTime}`;
           let mutated = false;
           let tokenInvalid = false;
 
-          for (const rem of sub.reminders) {
+          for (const rem of reminders) {
             if (rem.done || rem.lastSentKey === currentKey) continue;
             if (rem.date !== localDate || rem.time !== localTime) continue;
 
@@ -396,7 +489,7 @@ export default {
               accessToken = await getGoogleAccessToken(env);
             }
 
-            const result = await sendFcmNotification(env, accessToken, sub.token, rem);
+            const result = await sendFcmReminderNotification(env, accessToken, sub.token, rem);
             if (result.unregistered) {
               tokenInvalid = true;
               break;
@@ -411,6 +504,29 @@ export default {
                 rem.date = addDaysToIsoDate(rem.date, 7);
               }
               mutated = true;
+            }
+          }
+
+          if (!tokenInvalid) {
+            for (const sched of schedules) {
+              if (sched.day !== localDayKey || sched.start !== localTime) continue;
+              const schedKey = `${localDate}T${sched.start}`;
+              if (sched.lastSentKey === schedKey) continue;
+
+              if (!accessToken) {
+                accessToken = await getGoogleAccessToken(env);
+              }
+
+              const result = await sendFcmScheduleNotification(env, accessToken, sub.token, sched);
+              if (result.unregistered) {
+                tokenInvalid = true;
+                break;
+              }
+
+              if (result.ok) {
+                sched.lastSentKey = schedKey;
+                mutated = true;
+              }
             }
           }
 

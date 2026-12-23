@@ -37,20 +37,49 @@ interface StoredReminder {
   lastSentKey?: string | null;
 }
 
+interface StoredSchedule {
+  id: string;
+  day: string; // senin..ahad
+  start: string; // HH:mm
+  end: string; // HH:mm
+  title: string;
+  isBreak: boolean;
+  room: string;
+  instructor: string;
+  lastSentKey?: string | null;
+}
+
 interface SubscriptionDoc {
   token: string;
   timeZone: string;
   reminders: StoredReminder[];
+  schedules?: StoredSchedule[];
   updatedAt: string;
 }
+
+const DAY_MAP: Record<string, string> = {
+  Mon: 'senin',
+  Tue: 'selasa',
+  Wed: 'rabu',
+  Thu: 'kamis',
+  Fri: 'jumat',
+  Sat: 'sabtu',
+  Sun: 'ahad',
+};
+
+const VALID_DAYS = new Set(Object.values(DAY_MAP));
 
 function hashToken(token: string): string {
   return crypto.createHash('sha256').update(token).digest('hex');
 }
 
-function getZonedDateTime(dateObj: Date, timeZone: string): { localDate: string; localTime: string } {
+function getZonedDateTime(
+  dateObj: Date,
+  timeZone: string
+): { localDate: string; localTime: string; localDayKey: string } {
   let tz = timeZone || 'Asia/Jakarta';
   let parts: Intl.DateTimeFormatPart[];
+  let weekdayShort: string;
   try {
     parts = new Intl.DateTimeFormat('en-CA', {
       timeZone: tz,
@@ -61,6 +90,10 @@ function getZonedDateTime(dateObj: Date, timeZone: string): { localDate: string;
       minute: '2-digit',
       hour12: false,
     }).formatToParts(dateObj);
+    weekdayShort = new Intl.DateTimeFormat('en-US', {
+      timeZone: tz,
+      weekday: 'short',
+    }).format(dateObj);
   } catch {
     tz = 'Asia/Jakarta';
     parts = new Intl.DateTimeFormat('en-CA', {
@@ -72,6 +105,10 @@ function getZonedDateTime(dateObj: Date, timeZone: string): { localDate: string;
       minute: '2-digit',
       hour12: false,
     }).formatToParts(dateObj);
+    weekdayShort = new Intl.DateTimeFormat('en-US', {
+      timeZone: tz,
+      weekday: 'short',
+    }).format(dateObj);
   }
 
   const map: Record<string, string> = {};
@@ -82,6 +119,7 @@ function getZonedDateTime(dateObj: Date, timeZone: string): { localDate: string;
   return {
     localDate: `${map.year}-${map.month}-${map.day}`,
     localTime: `${hour}:${map.minute}`,
+    localDayKey: DAY_MAP[weekdayShort] || 'senin',
   };
 }
 
@@ -124,11 +162,13 @@ export const syncReminders = onRequest(
         ? req.body.timeZone.trim()
         : 'Asia/Jakarta';
     const incoming = Array.isArray(req.body?.reminders) ? req.body.reminders : [];
+    const incomingSchedules = Array.isArray(req.body?.schedules) ? req.body.schedules : [];
 
     const docRef = db.collection(COLLECTION).doc(hashToken(token));
     const snap = await docRef.get();
     const existing = snap.exists ? (snap.data() as SubscriptionDoc) : null;
     const prevMap = new Map((existing?.reminders || []).map((r) => [r.id, r]));
+    const prevSchedMap = new Map((existing?.schedules || []).map((s) => [s.id, s]));
 
     const normalizedReminders: StoredReminder[] = incoming
       .filter((r: any) => r && r.id && r.title && r.date && r.time && !r.done)
@@ -148,18 +188,41 @@ export const syncReminders = onRequest(
         };
       });
 
+    const normalizedSchedules: StoredSchedule[] = incomingSchedules
+      .filter((s: any) => s && s.id && s.title && VALID_DAYS.has(String(s.day)) && s.start && s.end)
+      .map((s: any) => {
+        const prev = prevSchedMap.get(String(s.id));
+        return {
+          id: String(s.id),
+          day: String(s.day),
+          start: String(s.start),
+          end: String(s.end),
+          title: String(s.title).slice(0, 160),
+          isBreak: Boolean(s.isBreak),
+          room: typeof s.room === 'string' ? s.room.slice(0, 120) : '',
+          instructor: typeof s.instructor === 'string' ? s.instructor.slice(0, 120) : '',
+          lastSentKey: prev?.lastSentKey || null,
+        };
+      });
+
     await docRef.set(
       {
         token,
         timeZone,
         reminders: normalizedReminders,
+        schedules: normalizedSchedules,
         updatedAt: new Date().toISOString(),
         serverTimestamp: FieldValue.serverTimestamp(),
       },
       { merge: true }
     );
 
-    res.status(200).json({ ok: true, count: normalizedReminders.length, timeZone });
+    res.status(200).json({
+      ok: true,
+      count: normalizedReminders.length,
+      scheduleCount: normalizedSchedules.length,
+      timeZone,
+    });
   }
 );
 
@@ -176,16 +239,18 @@ export const dispatchScheduledReminders = onSchedule(
 
     for (const docSnap of snapshot.docs) {
       const sub = docSnap.data() as SubscriptionDoc;
-      if (!sub?.token || !Array.isArray(sub.reminders) || sub.reminders.length === 0) {
+      const reminders = Array.isArray(sub?.reminders) ? sub.reminders : [];
+      const schedules = Array.isArray(sub?.schedules) ? sub.schedules : [];
+      if (!sub?.token || (reminders.length === 0 && schedules.length === 0)) {
         continue;
       }
 
-      const { localDate, localTime } = getZonedDateTime(now, sub.timeZone);
+      const { localDate, localTime, localDayKey } = getZonedDateTime(now, sub.timeZone);
       const currentKey = `${localDate}T${localTime}`;
       let mutated = false;
       let tokenInvalid = false;
 
-      for (const rem of sub.reminders) {
+      for (const rem of reminders) {
         if (rem.done || rem.lastSentKey === currentKey) continue;
         if (rem.date !== localDate || rem.time !== localTime) continue;
 
@@ -211,7 +276,9 @@ export const dispatchScheduledReminders = onSchedule(
             data: {
               title,
               body,
+              tab: 'pengingat',
               reminderId: rem.id,
+              scheduleId: '',
               priority: rem.priority,
               url: targetUrl,
             },
@@ -255,11 +322,79 @@ export const dispatchScheduledReminders = onSchedule(
         }
       }
 
+      if (!tokenInvalid) {
+        for (const sched of schedules) {
+          if (sched.day !== localDayKey || sched.start !== localTime) continue;
+          const schedKey = `${localDate}T${sched.start}`;
+          if (sched.lastSentKey === schedKey) continue;
+
+          const isBreak = Boolean(sched.isBreak);
+          const title = isBreak
+            ? `Waktu Istirahat: ${sched.title}`
+            : `Jadwal Berlangsung: ${sched.title}`;
+          const meta = [sched.room, sched.instructor].filter(Boolean).join(' · ');
+          const body = meta
+            ? `${sched.start}–${sched.end} · ${meta}`
+            : `${sched.start}–${sched.end}${isBreak ? ' · Waktunya istirahat sejenak.' : ''}`;
+          const targetUrl = `/?tab=beranda&schedule=${encodeURIComponent(sched.id)}`;
+
+          try {
+            await messaging.send({
+              token: sub.token,
+              notification: {
+                title,
+                body,
+              },
+              data: {
+                title,
+                body,
+                tab: 'beranda',
+                reminderId: '',
+                scheduleId: sched.id,
+                priority: isBreak ? 'rendah' : 'tinggi',
+                url: targetUrl,
+              },
+              webpush: {
+                headers: {
+                  Urgency: 'high',
+                  TTL: '86400',
+                },
+                notification: {
+                  title,
+                  body,
+                  icon: '/pwa-192x192.png',
+                  badge: '/pwa-192x192.png',
+                  tag: `skedulin-sched-${sched.id}-${sched.start}`,
+                  renotify: true,
+                  requireInteraction: true,
+                },
+                fcmOptions: {
+                  link: targetUrl,
+                },
+              },
+            });
+
+            sched.lastSentKey = schedKey;
+            mutated = true;
+          } catch (err: any) {
+            const code = err?.errorInfo?.code || err?.code || '';
+            if (
+              code === 'messaging/registration-token-not-registered' ||
+              code === 'messaging/invalid-registration-token'
+            ) {
+              tokenInvalid = true;
+              break;
+            }
+          }
+        }
+      }
+
       if (tokenInvalid) {
         await docSnap.ref.delete();
       } else if (mutated) {
         await docSnap.ref.update({
-          reminders: sub.reminders,
+          reminders,
+          schedules,
           updatedAt: new Date().toISOString(),
         });
       }

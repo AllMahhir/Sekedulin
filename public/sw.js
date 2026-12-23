@@ -1,8 +1,8 @@
 /* eslint-disable no-restricted-globals */
 /* Skedul.In Service Worker — Offline Caching & Background Push Notifications (FCM / Web Push) */
 
-const CACHE_NAME = 'skedulin-shell-v1';
-const DATA_CACHE = 'skedulin-runtime-v1';
+const CACHE_NAME = 'skedulin-shell-v2';
+const DATA_CACHE = 'skedulin-runtime-v2';
 
 const PRECACHE_URLS = [
   '/',
@@ -91,7 +91,7 @@ self.addEventListener('fetch', (event) => {
 
 /* ============================================================
    BACKGROUND PUSH NOTIFICATION HANDLER (FCM & WEB PUSH)
-   Tetap berjalan meski browser ditutup / layar Android terkunci
+   Mendukung notifikasi Jadwal Berlangsung & Pengingat Tugas
 ============================================================ */
 self.addEventListener('push', (event) => {
   let payload = {};
@@ -108,19 +108,25 @@ self.addEventListener('push', (event) => {
     }
   }
 
-  // Mendukung format payload FCM HTTP v1 (notification + data) maupun Web Push generik
   const notif = payload.notification || {};
   const data = payload.data || payload;
 
-  const title = notif.title || data.title || 'Pengingat Tugas — Skedul.In';
+  const isSchedule = Boolean(data.scheduleId || data.tab === 'beranda' || data.tab === 'jadwal');
+  const tab = data.tab || (isSchedule ? 'beranda' : 'pengingat');
+  const reminderId = data.reminderId || '';
+  const scheduleId = data.scheduleId || '';
+
+  const title = notif.title || data.title || (isSchedule ? 'Jadwal Berlangsung — Skedul.In' : 'Pengingat Tugas — Skedul.In');
   const body =
     notif.body ||
     data.body ||
     'Ada jadwal atau tugas yang perlu Anda periksa sekarang.';
-  const reminderId = data.reminderId || '';
+
   const targetUrl =
     data.url ||
-    (reminderId
+    (isSchedule
+      ? `/?tab=${encodeURIComponent(tab)}`
+      : reminderId
       ? `/?tab=pengingat&reminder=${encodeURIComponent(reminderId)}`
       : '/?tab=pengingat');
 
@@ -128,18 +134,26 @@ self.addEventListener('push', (event) => {
     body,
     icon: notif.icon || '/pwa-192x192.png',
     badge: '/pwa-192x192.png',
-    tag: data.tag || (reminderId ? `skedulin-rem-${reminderId}` : 'skedulin-reminder'),
+    tag:
+      data.tag ||
+      (scheduleId
+        ? `skedulin-sched-${scheduleId}`
+        : reminderId
+        ? `skedulin-rem-${reminderId}`
+        : 'skedulin-reminder'),
     renotify: true,
     requireInteraction: true,
     vibrate: [200, 100, 200],
     timestamp: Date.now(),
     data: {
       url: targetUrl,
+      tab,
       reminderId,
+      scheduleId,
       priority: data.priority || 'sedang',
     },
     actions: [
-      { action: 'open', title: 'Buka Pengingat' },
+      { action: 'open', title: isSchedule ? 'Buka Jadwal' : 'Buka Pengingat' },
       { action: 'dismiss', title: 'Tutup' },
     ],
   };
@@ -154,7 +168,8 @@ self.addEventListener('notificationclick', (event) => {
   const notification = event.notification;
   const action = event.action;
   const data = notification.data || {};
-  const targetUrl = data.url || '/?tab=pengingat';
+  const tab = data.tab || (data.scheduleId ? 'beranda' : 'pengingat');
+  const targetUrl = data.url || `/?tab=${encodeURIComponent(tab)}`;
 
   notification.close();
 
@@ -169,8 +184,10 @@ self.addEventListener('notificationclick', (event) => {
         for (const client of clientList) {
           if (client.url && client.url.startsWith(self.location.origin) && 'focus' in client) {
             client.postMessage({
-              type: 'OPEN_REMINDER',
+              type: 'OPEN_TAB',
+              tab,
               reminderId: data.reminderId || null,
+              scheduleId: data.scheduleId || null,
               url: targetUrl,
             });
             return client.focus();
@@ -193,19 +210,36 @@ self.addEventListener('message', (event) => {
   }
 
   if (event.data.type === 'SHOW_LOCAL_NOTIFICATION') {
-    const { title, body, reminderId } = event.data;
+    const { title, body, reminderId, scheduleId, tab, url, tag } = event.data;
+    const targetTab = tab || (scheduleId ? 'beranda' : 'pengingat');
+    const isSchedule = targetTab === 'beranda' || targetTab === 'jadwal';
+    const targetUrl = url || `/?tab=${encodeURIComponent(targetTab)}`;
+
     event.waitUntil(
       self.registration.showNotification(title || 'Skedul.In', {
-        body: body || 'Pengingat tugas aktif.',
+        body: body || (isSchedule ? 'Jadwal sedang berlangsung.' : 'Pengingat tugas aktif.'),
         icon: '/pwa-192x192.png',
         badge: '/pwa-192x192.png',
-        tag: reminderId ? `skedulin-rem-${reminderId}` : 'skedulin-test',
+        tag:
+          tag ||
+          (scheduleId
+            ? `skedulin-sched-${scheduleId}`
+            : reminderId
+            ? `skedulin-rem-${reminderId}`
+            : 'skedulin-notif'),
         renotify: true,
-        vibrate: [180, 90, 180],
+        requireInteraction: true,
+        vibrate: [200, 100, 200],
         data: {
-          url: '/?tab=pengingat',
+          url: targetUrl,
+          tab: targetTab,
           reminderId: reminderId || null,
+          scheduleId: scheduleId || null,
         },
+        actions: [
+          { action: 'open', title: isSchedule ? 'Buka Jadwal' : 'Buka Pengingat' },
+          { action: 'dismiss', title: 'Tutup' },
+        ],
       })
     );
   }

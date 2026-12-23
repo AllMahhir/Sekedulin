@@ -4,8 +4,10 @@ import { FloatingDropdown } from './components/FloatingDropdown';
 import {
   enablePushNotifications,
   getPushPermissionStatus,
+  isBackendConfigured,
   isFcmConfigured,
   sendTestPushNotification,
+  showSystemNotification,
   subscribeForegroundMessages,
   syncRemindersToBackend,
   type PushPermissionStatus,
@@ -15,6 +17,7 @@ import { usePWAInstall } from './hooks/usePWAInstall';
 import {
   ACCENT_OPTIONS,
   addDaysISO,
+  clearNotifiedSchedule,
   DAYS,
   formatScheduleDuration,
   formatTodayLabel,
@@ -25,6 +28,7 @@ import {
   HOME_TASK_OPTIONS,
   isBreakSchedule,
   loadData,
+  loadNotifiedSchedules,
   loadSettings,
   mapNoteColor,
   NOTE_CATS,
@@ -33,6 +37,7 @@ import {
   readableDate,
   REPEATS,
   saveData,
+  saveNotifiedSchedules,
   saveSettings,
   toISO,
   toMinutes,
@@ -146,6 +151,8 @@ export default function App() {
   const importInputRef = useRef<HTMLInputElement | null>(null);
   const dataRef = useRef<AppData>(data);
   dataRef.current = data;
+  const settingsRef = useRef<AppSettings>(settings);
+  settingsRef.current = settings;
 
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.map((t) => (t.id === id ? { ...t, leaving: true } : t)));
@@ -193,10 +200,10 @@ export default function App() {
     saveSettings(settings);
   }, [settings]);
 
-  // Persist data to localStorage and sync active reminders to push scheduler if configured
+  // Persist data to localStorage and sync active reminders & schedules to push scheduler if configured
   useEffect(() => {
     saveData(data);
-    void syncRemindersToBackend(data.reminders);
+    void syncRemindersToBackend(data.reminders, data.schedules);
   }, [data]);
 
   // Escape closes any open modal
@@ -218,6 +225,18 @@ export default function App() {
   // Listen for Service Worker notification clicks and FCM foreground messages
   useEffect(() => {
     const onSwMessage = (event: MessageEvent) => {
+      if (event.data?.type === 'OPEN_TAB') {
+        const nextTab = event.data?.tab;
+        if (
+          nextTab === 'beranda' ||
+          nextTab === 'jadwal' ||
+          nextTab === 'catatan' ||
+          nextTab === 'pengingat'
+        ) {
+          setActiveTab(nextTab);
+        }
+        return;
+      }
       if (event.data?.type === 'OPEN_REMINDER') {
         setActiveTab('pengingat');
       }
@@ -227,8 +246,25 @@ export default function App() {
     }
 
     let unsubscribeFcm: (() => void) | undefined;
-    void subscribeForegroundMessages((title, body) => {
-      showToast(`${title}: ${body}`, { type: 'reminder', duration: 6000 });
+    void subscribeForegroundMessages(({ title, body, tab, reminderId, scheduleId }) => {
+      showToast(`${title}: ${body}`, {
+        type: 'reminder',
+        duration: 6000,
+        actionLabel: tab === 'beranda' ? 'Lihat' : 'Buka',
+        onAction: () => setActiveTab(tab),
+      });
+      void showSystemNotification({
+        title,
+        body,
+        tag: scheduleId
+          ? `skedulin-sched-${scheduleId}`
+          : reminderId
+          ? `skedulin-rem-${reminderId}`
+          : `skedulin-fcm-${Date.now()}`,
+        tab,
+        reminderId,
+        scheduleId,
+      });
     }).then((unsub) => {
       unsubscribeFcm = unsub;
     });
@@ -241,28 +277,38 @@ export default function App() {
     };
   }, [showToast]);
 
-  // Live reminder checker + 30s clock tick for Home & overdue status
-  const checkDueReminders = useCallback(() => {
-    const now = Date.now();
+  // Live automatic notification checker (Jadwal sedang berlangsung & Pengingat Tugas jatuh tempo)
+  const checkDueNotifications = useCallback(() => {
+    const nowObj = new Date();
+    const now = nowObj.getTime();
     const current = dataRef.current;
-    const dueMatches: ReminderItem[] = [];
+    const currentSettings = settingsRef.current;
+    const todayKeyNow = getTodayDayKey();
+    const todayISONow = toISO(nowObj);
+    const nowMinutes = nowObj.getHours() * 60 + nowObj.getMinutes();
 
+    // 1. Cek Pengingat Tugas yang sudah waktunya
+    const dueReminders: ReminderItem[] = [];
     current.reminders.forEach((rem) => {
       if (rem.done || rem.notified) return;
       const due = new Date(`${rem.date}T${rem.time}:00`).getTime();
-      if (!isNaN(due) && now >= due && now - due <= 60 * 60 * 1000) {
-        dueMatches.push(rem);
+      if (!isNaN(due) && now >= due && now - due <= 24 * 60 * 60 * 1000) {
+        dueReminders.push(rem);
       }
     });
 
-    if (dueMatches.length > 0) {
-      const dueIds = new Set(dueMatches.map((r) => r.id));
+    if (dueReminders.length > 0) {
+      const dueIds = new Set(dueReminders.map((r) => r.id));
       setData((prev) => ({
         ...prev,
         reminders: prev.reminders.map((r) => (dueIds.has(r.id) ? { ...r, notified: true } : r)),
       }));
 
-      dueMatches.forEach((rem) => {
+      dueReminders.forEach((rem) => {
+        const bodyText = rem.note
+          ? `${rem.time} · ${rem.note}`
+          : `Jadwal tugas pukul ${rem.time}`;
+
         showToast(rem.title, {
           titlePrefix: 'Pengingat:',
           type: 'reminder',
@@ -276,34 +322,93 @@ export default function App() {
           },
         });
 
-        // Fallback notifikasi Service Worker saat tab tersembunyi jika izin sudah diberikan
-        if (
-          document.hidden &&
-          'Notification' in window &&
-          Notification.permission === 'granted' &&
-          navigator.serviceWorker?.controller
-        ) {
-          navigator.serviceWorker.controller.postMessage({
-            type: 'SHOW_LOCAL_NOTIFICATION',
-            title: `Pengingat: ${rem.title}`,
-            body: rem.note || `Jadwal tugas pukul ${rem.time}`,
+        if (currentSettings.notifyReminders !== false) {
+          void showSystemNotification({
+            title: `Pengingat Tugas: ${rem.title}`,
+            body: bodyText,
+            tag: `skedulin-rem-${rem.id}-${rem.date}T${rem.time}`,
+            tab: 'pengingat',
+            url: `/?tab=pengingat&reminder=${encodeURIComponent(rem.id)}`,
             reminderId: rem.id,
           });
         }
       });
     }
+
+    // 2. Cek Jadwal (Pelajaran & Istirahat) yang sedang berlangsung
+    if (currentSettings.notifySchedules !== false) {
+      const notifiedMap = loadNotifiedSchedules();
+      let mapChanged = false;
+
+      current.schedules.forEach((item) => {
+        if (item.day !== todayKeyNow) return;
+        const startMin = toMinutes(item.start);
+        const endMin = toMinutes(item.end);
+        if (nowMinutes < startMin || nowMinutes >= endMin) return;
+
+        const slotKey = `${todayISONow}T${item.start}`;
+        if (notifiedMap[item.id] === slotKey) return;
+
+        notifiedMap[item.id] = slotKey;
+        mapChanged = true;
+
+        const isBreak = isBreakSchedule(item);
+        const remaining = Math.max(1, endMin - nowMinutes);
+        const extra = [item.room, item.instructor].filter(Boolean).join(' · ');
+        const title = isBreak
+          ? `Waktu Istirahat: ${item.title}`
+          : `Jadwal Berlangsung: ${item.title}`;
+        const body = extra
+          ? `${item.start}–${item.end} · Sisa ${remaining} menit · ${extra}`
+          : `${item.start}–${item.end} · Sisa ${remaining} menit`;
+
+        showToast(item.title, {
+          titlePrefix: isBreak ? 'Istirahat:' : 'Berlangsung:',
+          type: 'reminder',
+          duration: 7000,
+          actionLabel: 'Lihat',
+          onAction: () => setActiveTab('beranda'),
+        });
+
+        void showSystemNotification({
+          title,
+          body,
+          tag: `skedulin-sched-${item.id}-${todayISONow}`,
+          tab: 'beranda',
+          url: '/?tab=beranda',
+          scheduleId: item.id,
+        });
+      });
+
+      if (mapChanged) {
+        saveNotifiedSchedules(notifiedMap);
+      }
+    }
   }, [showToast]);
 
   useEffect(() => {
-    const initialTimer = setTimeout(checkDueReminders, 2000);
-    const remInterval = setInterval(checkDueReminders, 15000);
+    const initialTimer = setTimeout(checkDueNotifications, 1000);
+    const notifInterval = setInterval(checkDueNotifications, 10000);
     const homeInterval = setInterval(() => setNowTick(Date.now()), 30000);
+
+    const onVisibilityOrFocus = () => {
+      if (!document.hidden) {
+        setNowTick(Date.now());
+        setPushStatus(getPushPermissionStatus());
+        checkDueNotifications();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityOrFocus);
+    window.addEventListener('focus', onVisibilityOrFocus);
+
     return () => {
       clearTimeout(initialTimer);
-      clearInterval(remInterval);
+      clearInterval(notifInterval);
       clearInterval(homeInterval);
+      document.removeEventListener('visibilitychange', onVisibilityOrFocus);
+      window.removeEventListener('focus', onVisibilityOrFocus);
     };
-  }, [checkDueReminders]);
+  }, [checkDueNotifications]);
 
   const askDelete = (title: string, text: string, onConfirm: () => void) => {
     setConfirmDialog({ open: true, title, text, onConfirm });
@@ -483,8 +588,10 @@ export default function App() {
       showToast('Jadwal tetap ditambahkan.');
     }
 
+    clearNotifiedSchedule(payload.id);
     setSelectedDay(payload.day);
     setScheduleModalOpen(false);
+    setTimeout(checkDueNotifications, 250);
   };
 
   const openNoteModal = (note?: NoteItem) => {
@@ -588,6 +695,7 @@ export default function App() {
       showToast('Pengingat ditambahkan.');
     }
     setReminderModalOpen(false);
+    setTimeout(checkDueNotifications, 250);
   };
 
   const toggleReminderDone = (id: string) => {
@@ -661,6 +769,14 @@ export default function App() {
             homeTasks: ['today', 'tomorrow', 'both'].includes(parsed.settings.homeTasks)
               ? parsed.settings.homeTasks
               : prev.homeTasks,
+            notifySchedules:
+              typeof parsed.settings.notifySchedules === 'boolean'
+                ? parsed.settings.notifySchedules
+                : prev.notifySchedules,
+            notifyReminders:
+              typeof parsed.settings.notifyReminders === 'boolean'
+                ? parsed.settings.notifyReminders
+                : prev.notifyReminders,
           }));
         }
         setSettingsModalOpen(false);
@@ -676,9 +792,12 @@ export default function App() {
     if (pushBusy) return;
     setPushBusy(true);
     try {
-      const result = await enablePushNotifications(data.reminders);
+      const result = await enablePushNotifications(data.reminders, data.schedules);
       setPushStatus(result.status);
       showToast(result.message, { duration: 4800 });
+      if (result.status === 'Aktif') {
+        setTimeout(checkDueNotifications, 300);
+      }
     } finally {
       setPushBusy(false);
     }
@@ -686,7 +805,9 @@ export default function App() {
 
   const handleTestPush = async () => {
     const ok = await sendTestPushNotification();
-    if (!ok) {
+    if (ok) {
+      showToast('Notifikasi uji coba dikirim.');
+    } else {
       showToast('Aktifkan izin notifikasi terlebih dahulu.');
     }
   };
@@ -2168,15 +2289,41 @@ export default function App() {
 
             <div className="settings-divider" />
 
-            {/* Notifikasi Push Latar Belakang (FCM) */}
+            {/* Notifikasi Push Otomatis (Jadwal & Tugas) */}
             <div>
-              <label className="field-lbl">Notifikasi Latar Belakang (FCM)</label>
+              <label className="field-lbl">Notifikasi Otomatis (Jadwal &amp; Tugas)</label>
               <div className="push-card">
                 <div className="push-status-row">
                   <span className="push-status-label">Status Izin Notifikasi</span>
                   <span className={pushBadgeClass} id="pushPermissionStatus">
                     {pushStatus}
                   </span>
+                </div>
+                <div className="push-toggle-grid">
+                  <label className="push-toggle-item">
+                    <span>Jadwal berlangsung</span>
+                    <input
+                      type="checkbox"
+                      checked={settings.notifySchedules}
+                      onChange={(e) => {
+                        const next = e.target.checked;
+                        setSettings((prev) => ({ ...prev, notifySchedules: next }));
+                        if (next) setTimeout(checkDueNotifications, 250);
+                      }}
+                    />
+                  </label>
+                  <label className="push-toggle-item">
+                    <span>Pengingat tugas</span>
+                    <input
+                      type="checkbox"
+                      checked={settings.notifyReminders}
+                      onChange={(e) => {
+                        const next = e.target.checked;
+                        setSettings((prev) => ({ ...prev, notifyReminders: next }));
+                        if (next) setTimeout(checkDueNotifications, 250);
+                      }}
+                    />
+                  </label>
                 </div>
                 <div className="push-actions-row">
                   <button
@@ -2191,7 +2338,9 @@ export default function App() {
                       {pushBusy
                         ? 'Mengaktifkan...'
                         : pushStatus === 'Aktif'
-                        ? 'Perbarui Token Push'
+                        ? isFcmConfigured()
+                          ? 'Perbarui Token Push'
+                          : 'Izin Notifikasi Aktif'
                         : 'Aktifkan Push Notification'}
                     </span>
                   </button>
@@ -2209,9 +2358,9 @@ export default function App() {
                 <div className="settings-hint">
                   {pushStatus === 'Ditolak'
                     ? 'Izin notifikasi diblokir. Buka pengaturan situs browser Android/Chrome Anda untuk mengizinkan notifikasi.'
-                    : isFcmConfigured()
-                    ? 'Pengingat tugas tetap muncul meski browser ditutup atau layar Android terkunci.'
-                    : 'Tetap aktif saat browser ditutup setelah kredensial FCM Web Push & backend penjadwal diisi pada src/fcm.ts.'}
+                    : isFcmConfigured() && isBackendConfigured()
+                    ? 'Notifikasi jadwal & tugas otomatis dikirim saat aplikasi dibuka maupun saat browser ditutup.'
+                    : 'Notifikasi jadwal & tugas berjalan otomatis di perangkat ini saat aplikasi dibuka atau berjalan di latar belakang. Untuk push saat browser ditutup penuh, isi kredensial FCM & URL backend penjadwal di src/fcm.ts.'}
                 </div>
               </div>
             </div>

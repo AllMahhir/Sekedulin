@@ -53,6 +53,8 @@ export interface AppSettings {
   mode: ThemeMode;
   accent: AccentKey;
   homeTasks: HomeTasksMode;
+  notifySchedules: boolean;
+  notifyReminders: boolean;
 }
 
 export interface DropdownOption {
@@ -66,6 +68,7 @@ export const STORAGE_KEY = 'rutinku_app_data_v2';
 export const OLD_STORAGE_KEY = 'rutinku_app_data_v1';
 export const THEME_KEY = 'rutinku_theme_v1';
 export const SETTINGS_KEY = 'skedulin_settings_v1';
+export const NOTIFIED_SCHEDULES_KEY = 'skedulin_notified_schedules_v1';
 
 export const DAYS: { key: DayKey; short: string; full: string }[] = [
   { key: 'senin', short: 'Sen', full: 'Senin' },
@@ -361,7 +364,13 @@ export function saveData(data: AppData): void {
 }
 
 export function loadSettings(): AppSettings {
-  const defaults: AppSettings = { mode: 'light', accent: 'terakota', homeTasks: 'today' };
+  const defaults: AppSettings = {
+    mode: 'light',
+    accent: 'terakota',
+    homeTasks: 'today',
+    notifySchedules: true,
+    notifyReminders: true,
+  };
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (raw) {
@@ -369,6 +378,8 @@ export function loadSettings(): AppSettings {
       if (p.mode === 'dark' || p.mode === 'light') defaults.mode = p.mode;
       if (['terakota', 'cobalt', 'plum', 'amber', 'grafit'].includes(p.accent)) defaults.accent = p.accent;
       if (['today', 'tomorrow', 'both'].includes(p.homeTasks)) defaults.homeTasks = p.homeTasks;
+      if (typeof p.notifySchedules === 'boolean') defaults.notifySchedules = p.notifySchedules;
+      if (typeof p.notifyReminders === 'boolean') defaults.notifyReminders = p.notifyReminders;
       return defaults;
     }
     const s = localStorage.getItem(THEME_KEY);
@@ -391,3 +402,32 @@ export function saveSettings(settings: AppSettings): void {
     /* ignore */
   }
 }
+
+export function loadNotifiedSchedules(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(NOTIFIED_SCHEDULES_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveNotifiedSchedules(map: Record<string, string>): void {
+  try {
+    localStorage.setItem(NOTIFIED_SCHEDULES_KEY, JSON.stringify(map));
+  } catch {
+    /* ignore */
+  }
+}
+
+export function clearNotifiedSchedule(scheduleId: string): void {
+  if (!scheduleId) return;
+  const map = loadNotifiedSchedules();
+  if (scheduleId in map) {
+    delete map[scheduleId];
+    saveNotifiedSchedules(map);
+  }
+}
+
