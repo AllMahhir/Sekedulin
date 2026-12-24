@@ -28,6 +28,7 @@ export interface NoteItem {
   color: NoteColor;
   pinned: boolean;
   content: string;
+  image?: string;
   updatedAt: string;
 }
 
@@ -330,6 +331,9 @@ export function loadData(): AppData {
       if (p && Array.isArray(p.schedules) && Array.isArray(p.notes) && Array.isArray(p.reminders)) {
         p.notes.forEach((n: NoteItem) => {
           n.color = mapNoteColor(n.color);
+          if (typeof n.image !== 'string' || !n.image.startsWith('data:image/')) {
+            delete n.image;
+          }
         });
         return p as AppData;
       }
@@ -342,6 +346,10 @@ export function loadData(): AppData {
         fresh.notes = oldP.notes.map((n: NoteItem) => ({
           ...n,
           color: mapNoteColor(n.color),
+          image:
+            typeof n.image === 'string' && n.image.startsWith('data:image/')
+              ? n.image
+              : undefined,
         }));
       }
       if (oldP && Array.isArray(oldP.reminders)) {
@@ -355,11 +363,12 @@ export function loadData(): AppData {
   return getDefaultData();
 }
 
-export function saveData(data: AppData): void {
+export function saveData(data: AppData): boolean {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+    return true;
   } catch {
-    /* ignore */
+    return false;
   }
 }
 

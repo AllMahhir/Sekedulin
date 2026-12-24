@@ -83,6 +83,39 @@ function getInitialTabFromUrl(): TabKey {
   return 'beranda';
 }
 
+async function compressImageToDataUrl(file: File, maxDimension = 960): Promise<string> {
+  const rawUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Gagal membaca gambar.'));
+    reader.readAsDataURL(file);
+  });
+
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('Format gambar tidak didukung.'));
+    el.src = rawUrl;
+  });
+
+  const scale = Math.min(1, maxDimension / Math.max(img.width, img.height, 1));
+  const width = Math.max(1, Math.round(img.width * scale));
+  const height = Math.max(1, Math.round(img.height * scale));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return rawUrl;
+
+  ctx.drawImage(img, 0, 0, width, height);
+  let output = canvas.toDataURL('image/jpeg', 0.78);
+  if (output.length > 360_000) {
+    output = canvas.toDataURL('image/jpeg', 0.62);
+  }
+  return output;
+}
+
 export default function App() {
   const [data, setData] = useState<AppData>(() => loadData());
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
@@ -119,12 +152,20 @@ export default function App() {
   const [schedRoom, setSchedRoom] = useState('');
   const [schedInstructor, setSchedInstructor] = useState('');
 
-  // Note form state
+  // Note form & view state
+  const [expandedNoteId, setExpandedNoteId] = useState<string | null>(null);
   const [noteId, setNoteId] = useState('');
   const [noteTitle, setNoteTitle] = useState('');
   const [noteCategory, setNoteCategory] = useState<NoteCategory>('ide');
   const [noteColor, setNoteColor] = useState<NoteColor>('paper');
   const [noteContent, setNoteContent] = useState('');
+  const [noteImage, setNoteImage] = useState('');
+  const [noteImageLoading, setNoteImageLoading] = useState(false);
+  const [lightbox, setLightbox] = useState<{ open: boolean; src: string; title: string }>({
+    open: false,
+    src: '',
+    title: '',
+  });
 
   // Reminder form state
   const [remId, setRemId] = useState('');
@@ -147,6 +188,7 @@ export default function App() {
   // Refs for autofocus and file import
   const schedTitleRef = useRef<HTMLInputElement | null>(null);
   const noteTitleRef = useRef<HTMLInputElement | null>(null);
+  const noteImageInputRef = useRef<HTMLInputElement | null>(null);
   const remTitleRef = useRef<HTMLInputElement | null>(null);
   const importInputRef = useRef<HTMLInputElement | null>(null);
   const dataRef = useRef<AppData>(data);
@@ -202,14 +244,21 @@ export default function App() {
 
   // Persist data to localStorage and sync active reminders & schedules to push scheduler if configured
   useEffect(() => {
-    saveData(data);
+    const saved = saveData(data);
+    if (!saved) {
+      showToast('Penyimpanan perangkat penuh. Coba hapus gambar atau catatan lama.');
+    }
     void syncRemindersToBackend(data.reminders, data.schedules);
-  }, [data]);
+  }, [data, showToast]);
 
-  // Escape closes any open modal
+  // Escape closes lightbox first, otherwise any open modal
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (lightbox.open) {
+          setLightbox((prev) => ({ ...prev, open: false }));
+          return;
+        }
         setScheduleModalOpen(false);
         setNoteModalOpen(false);
         setReminderModalOpen(false);
@@ -220,7 +269,7 @@ export default function App() {
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [lightbox.open]);
 
   // Listen for Service Worker notification clicks and FCM foreground messages
   useEffect(() => {
@@ -601,15 +650,38 @@ export default function App() {
     setNoteCategory(edit && note ? note.category : 'ide');
     setNoteColor(edit && note ? mapNoteColor(note.color) : 'paper');
     setNoteContent(edit && note ? note.content : '');
+    setNoteImage(edit && note && note.image ? note.image : '');
+    setNoteImageLoading(false);
     setNoteModalOpen(true);
     setTimeout(() => noteTitleRef.current?.focus(), 180);
+  };
+
+  const handleNoteImageChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      showToast('Pilih file gambar yang valid.');
+      return;
+    }
+    setNoteImageLoading(true);
+    try {
+      const compressed = await compressImageToDataUrl(file);
+      setNoteImage(compressed);
+    } catch {
+      showToast('Gagal memproses gambar. Coba file lain.');
+    } finally {
+      setNoteImageLoading(false);
+    }
   };
 
   const handleNoteSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const title = noteTitle.trim();
     const content = noteContent.trim();
-    if (!title || !content) return;
+    if (!title || !content || noteImageLoading) return;
+
+    const cleanImage = noteImage && noteImage.startsWith('data:image/') ? noteImage : undefined;
 
     if (noteId) {
       setData((prev) => ({
@@ -622,6 +694,7 @@ export default function App() {
                 content,
                 category: noteCategory,
                 color: noteColor,
+                image: cleanImage,
                 updatedAt: 'Baru saja',
               }
             : n
@@ -629,21 +702,24 @@ export default function App() {
       }));
       showToast('Catatan diperbarui.');
     } else {
+      const newId = uid();
       setData((prev) => ({
         ...prev,
         notes: [
           {
-            id: uid(),
+            id: newId,
             title,
             content,
             category: noteCategory,
             color: noteColor,
             pinned: false,
+            image: cleanImage,
             updatedAt: 'Baru saja',
           },
           ...prev.notes,
         ],
       }));
+      setExpandedNoteId(null);
       showToast('Catatan tersimpan.');
     }
     setNoteModalOpen(false);
@@ -751,6 +827,9 @@ export default function App() {
         }
         payload.notes.forEach((n: NoteItem) => {
           n.color = mapNoteColor(n.color);
+          if (typeof n.image !== 'string' || !n.image.startsWith('data:image/')) {
+            delete n.image;
+          }
         });
         setData({
           schedules: payload.schedules,
@@ -1472,55 +1551,132 @@ export default function App() {
               ) : (
                 filteredNotes.map((note, idx) => {
                   const cat = getMeta(NOTE_CATS, note.category);
+                  const isExpanded = expandedNoteId === note.id;
+                  const toggleExpand = () =>
+                    setExpandedNoteId((prev) => (prev === note.id ? null : note.id));
                   return (
                     <article
                       key={note.id}
-                      className={`note-card nbg-${mapNoteColor(note.color)}`}
+                      className={`note-card nbg-${mapNoteColor(note.color)}${isExpanded ? ' expanded' : ''}`}
                       style={{ animationDelay: `${idx * 30}ms` }}
-                      onClick={() => openNoteModal(note)}
                     >
-                      <div className="note-head">
-                        <div className="note-title">{note.title}</div>
-                        <button
-                          className={`icon-btn btn-pin${note.pinned ? ' pinned' : ''}`}
-                          type="button"
-                          aria-label="Sematkan catatan"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setData((prev) => ({
-                              ...prev,
-                              notes: prev.notes.map((n) =>
-                                n.id === note.id ? { ...n, pinned: !n.pinned } : n
-                              ),
-                            }));
-                            showToast(note.pinned ? 'Semat dilepas.' : 'Catatan disematkan.');
-                          }}
-                        >
-                          <PinIcon />
-                        </button>
-                      </div>
-                      <div className="note-content">{note.content}</div>
-                      <div className="note-foot">
-                        <span className={`kind-badge ${cat.chip}`}>{cat.label}</span>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                          <span>{note.updatedAt || 'Hari ini'}</span>
+                      <div
+                        className="note-head"
+                        role="button"
+                        tabIndex={0}
+                        aria-expanded={isExpanded}
+                        aria-label={`${isExpanded ? 'Tutup' : 'Buka'} catatan ${note.title}`}
+                        onClick={toggleExpand}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            toggleExpand();
+                          }
+                        }}
+                      >
+                        <div className="note-title-wrap">
+                          <div className="note-title">{note.title}</div>
+                        </div>
+                        <div className="note-head-actions">
+                          {note.image && (
+                            <span
+                              className="note-img-indicator"
+                              title="Memiliki gambar"
+                              aria-label="Catatan memiliki gambar"
+                            >
+                              <ImageIcon />
+                            </span>
+                          )}
                           <button
-                            className="icon-btn danger btn-del"
+                            className={`icon-btn btn-pin${note.pinned ? ' pinned' : ''}`}
                             type="button"
-                            aria-label="Hapus catatan"
+                            aria-label="Sematkan catatan"
                             onClick={(e) => {
                               e.stopPropagation();
-                              askDelete('Hapus Catatan?', `Hapus catatan "${note.title}"?`, () => {
-                                setData((prev) => ({
-                                  ...prev,
-                                  notes: prev.notes.filter((n) => n.id !== note.id),
-                                }));
-                                showToast('Catatan berhasil dihapus.');
-                              });
+                              setData((prev) => ({
+                                ...prev,
+                                notes: prev.notes.map((n) =>
+                                  n.id === note.id ? { ...n, pinned: !n.pinned } : n
+                                ),
+                              }));
+                              showToast(note.pinned ? 'Semat dilepas.' : 'Catatan disematkan.');
                             }}
                           >
-                            <TrashIcon />
+                            <PinIcon />
                           </button>
+                          <span className="note-chevron" aria-hidden="true">
+                            <ChevronDownIcon />
+                          </span>
+                        </div>
+                      </div>
+                      <div className="note-body" aria-hidden={!isExpanded}>
+                        <div className="note-body-clip">
+                          <div className="note-body-inner">
+                            <div className="note-content">{note.content}</div>
+                            {note.image && (
+                              <div className="note-thumb-row">
+                                <button
+                                  type="button"
+                                  className="note-thumb-btn"
+                                  aria-label={`Perbesar gambar catatan ${note.title}`}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setLightbox({
+                                      open: true,
+                                      src: note.image!,
+                                      title: note.title,
+                                    });
+                                  }}
+                                >
+                                  <img src={note.image} alt={`Lampiran ${note.title}`} />
+                                </button>
+                                <span className="note-thumb-hint">Ketuk untuk memperbesar</span>
+                              </div>
+                            )}
+                            <div className="note-foot">
+                              <span className={`kind-badge ${cat.chip}`}>{cat.label}</span>
+                              <div className="note-foot-right">
+                                <span className="note-foot-date">
+                                  {note.updatedAt || 'Hari ini'}
+                                </span>
+                                <button
+                                  className="icon-btn"
+                                  type="button"
+                                  aria-label="Edit catatan"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    openNoteModal(note);
+                                  }}
+                                >
+                                  <EditIcon />
+                                </button>
+                                <button
+                                  className="icon-btn danger btn-del"
+                                  type="button"
+                                  aria-label="Hapus catatan"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    askDelete(
+                                      'Hapus Catatan?',
+                                      `Hapus catatan "${note.title}"?`,
+                                      () => {
+                                        setData((prev) => ({
+                                          ...prev,
+                                          notes: prev.notes.filter((n) => n.id !== note.id),
+                                        }));
+                                        setExpandedNoteId((prev) =>
+                                          prev === note.id ? null : prev
+                                        );
+                                        showToast('Catatan berhasil dihapus.');
+                                      }
+                                    );
+                                  }}
+                                >
+                                  <TrashIcon />
+                                </button>
+                              </div>
+                            </div>
+                          </div>
                         </div>
                       </div>
                     </article>
@@ -2020,6 +2176,69 @@ export default function App() {
                 required
               />
             </div>
+            <div>
+              <label className="field-lbl">Gambar Kecil (Opsional)</label>
+              <input
+                ref={noteImageInputRef}
+                type="file"
+                accept="image/*"
+                style={{ display: 'none' }}
+                onChange={handleNoteImageChange}
+              />
+              <div className={`note-image-picker${noteImage ? ' has-image' : ''}`}>
+                {noteImage ? (
+                  <>
+                    <button
+                      type="button"
+                      className="note-modal-thumb"
+                      aria-label="Pratinjau gambar catatan"
+                      onClick={() =>
+                        setLightbox({
+                          open: true,
+                          src: noteImage,
+                          title: noteTitle.trim() || 'Pratinjau Gambar',
+                        })
+                      }
+                    >
+                      <img src={noteImage} alt="Pratinjau lampiran catatan" />
+                    </button>
+                    <div className="note-image-meta">
+                      <span className="note-image-label">Gambar terlampir</span>
+                      <span className="note-image-sub">Ketuk gambar untuk memperbesar</span>
+                    </div>
+                    <div className="note-image-actions">
+                      <button
+                        type="button"
+                        className="note-img-action-btn"
+                        disabled={noteImageLoading}
+                        onClick={() => noteImageInputRef.current?.click()}
+                      >
+                        Ganti
+                      </button>
+                      <button
+                        type="button"
+                        className="note-img-action-btn danger"
+                        onClick={() => setNoteImage('')}
+                      >
+                        Hapus
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    className="note-image-add-btn"
+                    disabled={noteImageLoading}
+                    onClick={() => noteImageInputRef.current?.click()}
+                  >
+                    <ImageIcon />
+                    <span>
+                      {noteImageLoading ? 'Memproses gambar...' : 'Tambah gambar kecil'}
+                    </span>
+                  </button>
+                )}
+              </div>
+            </div>
             <div className="modal-foot">
               <button
                 className="btn-secondary"
@@ -2028,7 +2247,7 @@ export default function App() {
               >
                 Batal
               </button>
-              <button className="btn-primary" type="submit">
+              <button className="btn-primary" type="submit" disabled={noteImageLoading}>
                 Simpan
               </button>
             </div>
@@ -2556,6 +2775,38 @@ export default function App() {
           </div>
         </div>
       </div>
+
+      {/* Lightbox: Perbesar Gambar Catatan */}
+      <div
+        className={`lightbox-backdrop${lightbox.open ? ' open' : ''}`}
+        role="dialog"
+        aria-modal="true"
+        aria-label={lightbox.title || 'Pratinjau gambar'}
+        onClick={(e) => {
+          if (e.target === e.currentTarget) {
+            setLightbox((prev) => ({ ...prev, open: false }));
+          }
+        }}
+      >
+        <div className="lightbox-dialog">
+          <div className="lightbox-head">
+            <span className="lightbox-title">{lightbox.title}</span>
+            <button
+              type="button"
+              className="lightbox-close"
+              aria-label="Tutup gambar"
+              onClick={() => setLightbox((prev) => ({ ...prev, open: false }))}
+            >
+              <CloseIcon />
+            </button>
+          </div>
+          {lightbox.src && (
+            <div className="lightbox-frame">
+              <img src={lightbox.src} alt={lightbox.title || 'Gambar catatan'} />
+            </div>
+          )}
+        </div>
+      </div>
     </>
   );
 }
@@ -2702,6 +2953,42 @@ function InstallIcon() {
     >
       <rect x="5" y="2" width="14" height="20" rx="2" ry="2" />
       <line x1="12" y1="18" x2="12.01" y2="18" />
+    </svg>
+  );
+}
+
+function ImageIcon() {
+  return (
+    <svg
+      width="15"
+      height="15"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
+      <circle cx="8.5" cy="8.5" r="1.5" />
+      <polyline points="21 15 16 10 5 21" />
+    </svg>
+  );
+}
+
+function ChevronDownIcon() {
+  return (
+    <svg
+      width="15"
+      height="15"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <polyline points="6 9 12 15 18 9" />
     </svg>
   );
 }
